@@ -480,8 +480,9 @@ jobs:
                    this.currentParseIsCommand = true;
                    return;
                 }''')
-          replace(s, '   public boolean keyPressed(final KeyEvent event) {','''   public boolean keyPressed(final KeyEvent event) {
-                if (this.input.isSensitiveInput()) return false;''',1)
+          replace(s, '   public boolean keyPressed(final KeyEvent event) {\n      boolean isVisible = this.suggestions != null;','''   public boolean keyPressed(final KeyEvent event) {
+                if (this.input.isSensitiveInput()) return false;
+                boolean isVisible = this.suggestions != null;''')
           # Allocation-free frustum checks for holograms. Same six coordinates and same culling predicate.
           f=root/'net/minecraft/client/renderer/culling/Frustum.java'
           replace(f, '      int intersectionResult = this.cubeInFrustum(bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ);', '''      return this.isVisibleBounds(bb.minX, bb.minY, bb.minZ, bb.maxX, bb.maxY, bb.maxZ);
