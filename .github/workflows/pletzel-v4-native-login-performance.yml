@@ -557,7 +557,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p engine/target_teavm/build/web
-          curl -fL --retry 3 'https://raw.githubusercontent.com/melonman106/Eagler-26.2-Client/main/sounds.epk' -o engine/target_teavm/build/web/sounds.epk
+          # Use the exact original sound archive embedded in the uploaded baseline.
+          test "$(git hash-object Pletzel-V4-Latest-No-Voice.html)" = e18082ba1af2208d270160b0b4e3c34dffd7121a
+          python3 - <<'SOUNDS'
+          from pathlib import Path
+          import base64, hashlib, re
+          html=Path('Pletzel-V4-Latest-No-Voice.html').read_bytes()
+          m=re.search(rb'<script[^>]*id="eag-inline-sounds"[^>]*>(.*?)</script>',html,re.S)
+          assert m is not None, 'original embedded sound archive not found'
+          sound=base64.b64decode(re.sub(rb'\s+',b'',m.group(1)),validate=True)
+          assert len(sound)==25921893 and sound.startswith(b'EAGPKG$')
+          assert hashlib.sha256(sound).hexdigest()=='94bc8bfcf4132c52c6d5f61f3f92e50532a6fad1f5bc901ee25a462db8ba4fc6'
+          Path('engine/target_teavm/build/web/sounds.epk').write_bytes(sound)
+          print('Original sound archive recovered and SHA-256 verified')
+          SOUNDS
           python3 - <<'PY'
           from pathlib import Path
           import hashlib
