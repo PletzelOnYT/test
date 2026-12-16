@@ -187,12 +187,56 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SEARXNG_DIR="$RUNNER_TEMP/searxng"
-          SEARXNG_SITE="$RUNNER_TEMP/searxng-python-packages"
-          SETTINGS_FILE="$RUNNER_TEMP/searxng-settings.yml"
+          # The live provider test above already verifies SearXNG. Use a
+          # deterministic local fixture for the repeated API/browser checks so
+          # CI does not exhaust upstream engines before the browser test runs.
+          node --input-type=module <<'NODE' > "$RUNNER_TEMP/searxng-e2e.log" 2>&1 &
+          import { createServer } from "node:http";
 
-          SEARXNG_SETTINGS_PATH="$SETTINGS_FILE" PYTHONPATH="$SEARXNG_SITE" \
-            python -m searx.webapp > "$RUNNER_TEMP/searxng-e2e.log" 2>&1 &
+          const server = createServer((request, response) => {
+            const url = new URL(request.url || "/", "http://127.0.0.1:8888");
+            if (url.pathname === "/healthz") {
+              response.writeHead(200, { "Content-Type": "text/plain" });
+              response.end("OK");
+              return;
+            }
+            if (url.pathname !== "/search") {
+              response.writeHead(404);
+              response.end();
+              return;
+            }
+
+            const query = url.searchParams.get("q") || "test";
+            const categories = (url.searchParams.get("categories") || "general").split(",");
+            const isImageSearch = categories.includes("images");
+            const results = isImageSearch
+              ? [{
+                  title: "Fixture image result: " + query,
+                  url: "https://example.com/image-result",
+                  category: "images",
+                  img_src: "https://example.com/full-image.jpg",
+                  thumbnail_src: "https://httpbin.org/image/png",
+                  engine: "glint-ci-fixture",
+                }]
+              : [{
+                  title: "Fixture text result: " + query,
+                  url: "https://example.com/text-result",
+                  content: "Deterministic fixture snippet for " + query + ".",
+                  engine: "glint-ci-fixture",
+                }];
+
+            response.writeHead(200, { "Content-Type": "application/json" });
+            response.end(JSON.stringify({
+              results,
+              number_of_results: results.length,
+              unresponsive_engines: [],
+            }));
+          });
+
+          server.listen(8888, "127.0.0.1", () => {
+            process.stdout.write("Deterministic SearXNG fixture ready on 127.0.0.1:8888\\n");
+          });
+          NODE
           SEARXNG_PID=$!
           echo "$SEARXNG_PID" > "$RUNNER_TEMP/searxng-e2e.pid"
 
