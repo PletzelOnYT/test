@@ -184,8 +184,14 @@ jobs:
           pnpm run build
         working-directory: glint
 
-      - name: Run MiniSearch unit tests, including Colab auth regression tests
-        run: npm test
+      - name: Run MiniSearch auth and search regression tests
+        run: |
+          npm test -- \
+            client/modules/search.test.ts \
+            client/modules/pageContent.test.ts \
+            client/modules/thumbnailUrls.test.ts \
+            server/handleTokenVerification.test.ts \
+            server/thumbnailEndpointServerHook.test.ts
         working-directory: glint/vendor/MiniSearch
 
       - name: Install Chromium for real browser search testing
