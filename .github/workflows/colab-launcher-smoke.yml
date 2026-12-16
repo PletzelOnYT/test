@@ -78,6 +78,7 @@ jobs:
                   "categories": categories,
                   "format": "json",
                   "safesearch": "1",
+                  "language": "en-US",
               })
               request = urllib.request.Request(
                   f"http://127.0.0.1:8888/search?{params}",
