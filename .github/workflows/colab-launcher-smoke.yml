@@ -184,6 +184,10 @@ jobs:
           pnpm run build
         working-directory: glint
 
+      - name: Run MiniSearch unit tests, including Colab auth regression tests
+        run: npm test
+        working-directory: glint/vendor/MiniSearch
+
       - name: Install Chromium for real browser search testing
         run: npx playwright install --with-deps chromium
         working-directory: glint/vendor/MiniSearch
@@ -317,8 +321,8 @@ jobs:
               url.searchParams.set("q", query);
               url.searchParams.set("limit", "8");
               url.searchParams.set("language", "en-US");
-              url.searchParams.set("token", token);
               const response = await fetch(url, {
+                headers: { "X-MiniSearch-Token": token },
                 signal: AbortSignal.timeout(35000),
               });
               const body = await response.text();
@@ -348,7 +352,7 @@ jobs:
             for (const row of imageRows.slice(0, 5)) {
               const url = new URL("/thumbnail", base);
               url.searchParams.set("u", row[2]);
-              url.searchParams.set("token", token);
+              url.searchParams.set("ms_auth", token);
               try {
                 const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
                 const contentType = response.headers.get("content-type") || "";
