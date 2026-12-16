@@ -64,55 +64,55 @@ jobs:
             if curl -fsS http://127.0.0.1:8888/healthz | grep -q "OK"; then
               echo "Pinned SearXNG server health check passed."
               python - <<'PY'
-              import json
-              import urllib.parse
-              import urllib.request
+          import json
+          import urllib.parse
+          import urllib.request
 
-              cases = [
-                  ("general", "Python programming language", "text"),
-                  ("images,videos", "cats", "images"),
-              ]
-              for categories, query, kind in cases:
-                  params = urllib.parse.urlencode({
-                      "q": query,
-                      "categories": categories,
-                      "format": "json",
-                      "safesearch": "1",
-                  })
-                  request = urllib.request.Request(
-                      f"http://127.0.0.1:8888/search?{params}",
-                      headers={
-                          "Accept": "application/json",
-                          "User-Agent": "Glint-Search-Integration-Test/1.0",
-                      },
-                  )
-                  with urllib.request.urlopen(request, timeout=35) as response:
-                      payload = json.loads(response.read().decode("utf-8"))
-                  results = payload.get("results") or []
-                  failures = payload.get("unresponsive_engines") or []
-                  if kind == "text":
-                      usable = [
-                          item for item in results
-                          if item.get("title") and item.get("url") and item.get("content")
-                      ]
-                  else:
-                      usable = [
-                          item for item in results
-                          if item.get("url") and (
-                              item.get("thumbnail_src") or item.get("thumbnail")
-                          )
-                      ]
-                  print(
-                      f"SearXNG {kind}: {len(results)} raw, {len(usable)} usable; "
-                      f"unresponsive engines: {failures[:12]}"
-                  )
-                  if not usable:
-                      raise SystemExit(
-                          f"SearXNG {kind} search returned no usable results; "
-                          f"raw result count={len(results)}, failures={failures}"
+          cases = [
+              ("general", "Python programming language", "text"),
+              ("images,videos", "cats", "images"),
+          ]
+          for categories, query, kind in cases:
+              params = urllib.parse.urlencode({
+                  "q": query,
+                  "categories": categories,
+                  "format": "json",
+                  "safesearch": "1",
+              })
+              request = urllib.request.Request(
+                  f"http://127.0.0.1:8888/search?{params}",
+                  headers={
+                      "Accept": "application/json",
+                      "User-Agent": "Glint-Search-Integration-Test/1.0",
+                  },
+              )
+              with urllib.request.urlopen(request, timeout=35) as response:
+                  payload = json.loads(response.read().decode("utf-8"))
+              results = payload.get("results") or []
+              failures = payload.get("unresponsive_engines") or []
+              if kind == "text":
+                  usable = [
+                      item for item in results
+                      if item.get("title") and item.get("url") and item.get("content")
+                  ]
+              else:
+                  usable = [
+                      item for item in results
+                      if item.get("url") and (
+                          item.get("thumbnail_src") or item.get("thumbnail")
                       )
-              print("Real SearXNG text and image provider tests passed.")
-              PY
+                  ]
+              print(
+                  f"SearXNG {kind}: {len(results)} raw, {len(usable)} usable; "
+                  f"unresponsive engines: {failures[:12]}"
+              )
+              if not usable:
+                  raise SystemExit(
+                      f"SearXNG {kind} search returned no usable results; "
+                      f"raw result count={len(results)}, failures={failures}"
+                  )
+          print("Real SearXNG text and image provider tests passed.")
+          PY
               exit 0
             fi
             if ! kill -0 "$SEARXNG_PID" 2>/dev/null; then
@@ -318,7 +318,7 @@ jobs:
             }
 
             console.log("END-TO-END SEARCH PASSED: text, images, token verification, same-origin proxy, and image thumbnail.");
-            NODE
+          NODE
           )
 
           echo "---- SearXNG log ----"
