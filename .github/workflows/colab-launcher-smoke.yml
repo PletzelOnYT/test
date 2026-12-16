@@ -184,6 +184,10 @@ jobs:
           pnpm run build
         working-directory: glint
 
+      - name: Install Chromium for real browser search testing
+        run: npx playwright install --with-deps chromium
+        working-directory: glint/vendor/MiniSearch
+
       - name: Run end-to-end text, image, proxy, and thumbnail search tests
         shell: bash
         run: |
@@ -367,16 +371,110 @@ jobs:
           NODE
           )
 
+          set -euo pipefail
+          cd glint/vendor/MiniSearch
+          node --input-type=module <<'NODE'
+          import { chromium } from "@playwright/test";
+
+          const browser = await chromium.launch({
+            headless: true,
+            args: ["--no-sandbox"],
+          });
+
+          try {
+            const page = await browser.newPage({
+              viewport: { width: 1440, height: 1200 },
+            });
+            const failures = [];
+            const apiResponses = [];
+
+            page.on("pageerror", error => failures.push("PAGE: " + error.message));
+            page.on("console", message => {
+              if (message.type() === "error") failures.push("CONSOLE: " + message.text());
+            });
+            page.on("requestfailed", request => {
+              failures.push("REQUEST: " + request.url() + " :: " + (request.failure()?.errorText || "failed"));
+            });
+            page.on("response", response => {
+              const pathname = new URL(response.url()).pathname;
+              if (["/api/config", "/search/text", "/search/images", "/thumbnail"].includes(pathname)) {
+                apiResponses.push({ path: pathname, status: response.status() });
+              }
+            });
+
+            await page.goto("http://127.0.0.1:8081/", { waitUntil: "domcontentloaded" });
+            await page.waitForFunction(() =>
+              typeof window.showMiniSearchPage === "function" &&
+              document.getElementById("minisearch-frames-container")
+            );
+
+            // Exercise Glint's actual internal-search iframe, not a standalone
+            // MiniSearch page. This is the same frame path used by a Glint tab.
+            await page.evaluate(() => {
+              window.showMiniSearchPage(
+                "browser-test",
+                "glint://search?q=" + encodeURIComponent("Python programming language")
+              );
+            });
+
+            const mini = page.frameLocator("#minisearch-frame-browser-test");
+            await mini.locator("body").waitFor({ state: "visible" });
+            await page.waitForFunction(() => {
+              const frame = document.querySelector("#minisearch-frame-browser-test");
+              const body = frame?.contentDocument?.body?.innerText || "";
+              const textSettled =
+                frame?.contentDocument?.querySelectorAll('[data-testid="search-result-link"]').length > 0 ||
+                body.includes("Text search unavailable") ||
+                body.includes("No results found");
+              const imagesSettled =
+                frame?.contentDocument?.querySelectorAll('button[aria-label^="Open image preview:"]').length > 0 ||
+                body.includes("Failed to search for images") ||
+                body.includes("No image results found");
+              return textSettled && imagesSettled;
+            }, { timeout: 65000 });
+
+            const textCount = await mini.locator('[data-testid="search-result-link"]').count();
+            const imageCount = await mini.locator('button[aria-label^="Open image preview:"]').count();
+            const textFailure = await mini.getByRole("alert", { name: "Text search unavailable" }).count();
+            const imageFailure = await mini.getByRole("alert", { name: "Failed to search for images" }).count();
+            const configOk = apiResponses.some(item => item.path === "/api/config" && item.status === 200);
+            const textApiOk = apiResponses.some(item => item.path === "/search/text" && item.status === 200);
+            const imageApiOk = apiResponses.some(item => item.path === "/search/images" && item.status === 200);
+
+            console.log(JSON.stringify({
+              textCount, imageCount, textFailure, imageFailure,
+              configOk, textApiOk, imageApiOk, apiResponses, failures
+            }, null, 2));
+
+            const statusResponse = await fetch("http://127.0.0.1:8081/status");
+            if (statusResponse.ok) {
+              const status = await statusResponse.json();
+              console.log("MiniSearch runtime diagnostics:", JSON.stringify({
+                webSearchServiceStatus: status.webSearchServiceStatus,
+                authorization: status.authorization,
+                searches: status.searches,
+              }, null, 2));
+            } else {
+              console.log("MiniSearch /status returned HTTP", statusResponse.status);
+            }
+
+            if (!configOk || !textApiOk || !imageApiOk || textCount === 0 || imageCount === 0) {
+              throw new Error("Browser-level MiniSearch search failed. See the captured API responses and browser errors above.");
+            }
+
+            console.log("REAL CHROMIUM SEARCH PASSED: config, browser Argon2 worker, text results, image results, and Glint same-origin proxy.");
+          } finally {
+            await browser.close();
+          }
+          NODE
+
+
           echo "---- SearXNG log ----"
           tail -n 80 "$RUNNER_TEMP/searxng-e2e.log" || true
           echo "---- MiniSearch log ----"
           tail -n 100 "$RUNNER_TEMP/minisearch-e2e.log" || true
           echo "---- Glint log ----"
           tail -n 100 "$RUNNER_TEMP/glint-e2e.log" || true
-
-      - name: Install Chromium for real browser search testing
-        run: npx playwright install --with-deps chromium
-        working-directory: glint/vendor/MiniSearch
 
       - name: Test MiniSearch inside a real Chromium browser through Glint
         shell: bash
