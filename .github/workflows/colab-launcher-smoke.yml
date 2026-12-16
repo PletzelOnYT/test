@@ -267,6 +267,7 @@ jobs:
               const url = new URL("/search/" + type, base);
               url.searchParams.set("q", query);
               url.searchParams.set("limit", "8");
+              url.searchParams.set("language", "en-US");
               url.searchParams.set("token", token);
               const response = await fetch(url, {
                 signal: AbortSignal.timeout(35000),
