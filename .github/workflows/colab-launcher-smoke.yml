@@ -63,6 +63,56 @@ jobs:
           for attempt in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8888/healthz | grep -q "OK"; then
               echo "Pinned SearXNG server health check passed."
+              python - <<'PY'
+              import json
+              import urllib.parse
+              import urllib.request
+
+              cases = [
+                  ("general", "Python programming language", "text"),
+                  ("images,videos", "cats", "images"),
+              ]
+              for categories, query, kind in cases:
+                  params = urllib.parse.urlencode({
+                      "q": query,
+                      "categories": categories,
+                      "format": "json",
+                      "safesearch": "1",
+                  })
+                  request = urllib.request.Request(
+                      f"http://127.0.0.1:8888/search?{params}",
+                      headers={
+                          "Accept": "application/json",
+                          "User-Agent": "Glint-Search-Integration-Test/1.0",
+                      },
+                  )
+                  with urllib.request.urlopen(request, timeout=35) as response:
+                      payload = json.loads(response.read().decode("utf-8"))
+                  results = payload.get("results") or []
+                  failures = payload.get("unresponsive_engines") or []
+                  if kind == "text":
+                      usable = [
+                          item for item in results
+                          if item.get("title") and item.get("url") and item.get("content")
+                      ]
+                  else:
+                      usable = [
+                          item for item in results
+                          if item.get("url") and (
+                              item.get("thumbnail_src") or item.get("thumbnail")
+                          )
+                      ]
+                  print(
+                      f"SearXNG {kind}: {len(results)} raw, {len(usable)} usable; "
+                      f"unresponsive engines: {failures[:12]}"
+                  )
+                  if not usable:
+                      raise SystemExit(
+                          f"SearXNG {kind} search returned no usable results; "
+                          f"raw result count={len(results)}, failures={failures}"
+                      )
+              print("Real SearXNG text and image provider tests passed.")
+              PY
               exit 0
             fi
             if ! kill -0 "$SEARXNG_PID" 2>/dev/null; then
@@ -132,3 +182,149 @@ jobs:
           pnpm run build:minisearch
           pnpm run build
         working-directory: glint
+
+      - name: Run end-to-end text, image, proxy, and thumbnail search tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          SEARXNG_DIR="$RUNNER_TEMP/searxng"
+          SEARXNG_SITE="$RUNNER_TEMP/searxng-python-packages"
+          SETTINGS_FILE="$RUNNER_TEMP/searxng-settings.yml"
+
+          SEARXNG_SETTINGS_PATH="$SETTINGS_FILE" PYTHONPATH="$SEARXNG_SITE" \
+            python -m searx.webapp > "$RUNNER_TEMP/searxng-e2e.log" 2>&1 &
+          SEARXNG_PID=$!
+          echo "$SEARXNG_PID" > "$RUNNER_TEMP/searxng-e2e.pid"
+
+          (
+            cd glint/vendor/MiniSearch
+            HOST=127.0.0.1 PORT=7860 ACCESS_KEYS="" PARENT_WINDOW_ORIGINS="" \
+              npm start
+          ) > "$RUNNER_TEMP/minisearch-e2e.log" 2>&1 &
+          MINI_PID=$!
+          echo "$MINI_PID" > "$RUNNER_TEMP/minisearch-e2e.pid"
+
+          (
+            cd glint
+            NODE_ENV=production HOST=127.0.0.1 PORT=8081 \
+              MINISEARCH_BACKEND_HOST=127.0.0.1 MINISEARCH_BACKEND_PORT=7860 \
+              GLINT_AI_DATA_DIR="$RUNNER_TEMP/glint-ai" GLINT_AI_AUTO_INIT=false \
+              pnpm start
+          ) > "$RUNNER_TEMP/glint-e2e.log" 2>&1 &
+          GLINT_PID=$!
+          echo "$GLINT_PID" > "$RUNNER_TEMP/glint-e2e.pid"
+
+          cleanup() {
+            kill "$GLINT_PID" "$MINI_PID" "$SEARXNG_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          wait_for_url() {
+            local url="$1"
+            local name="$2"
+            for attempt in $(seq 1 90); do
+              if curl -fsS "$url" >/dev/null; then
+                echo "$name ready."
+                return 0
+              fi
+              sleep 2
+            done
+            echo "$name did not start: $url"
+            return 1
+          }
+
+          wait_for_url "http://127.0.0.1:8888/healthz" "SearXNG"
+          wait_for_url "http://127.0.0.1:7860/status" "MiniSearch"
+          wait_for_url "http://127.0.0.1:8081/health" "Glint"
+
+          (
+            cd glint/vendor/MiniSearch
+            node --input-type=module <<'NODE'
+            import { randomBytes } from "node:crypto";
+            import { argon2id } from "hash-wasm";
+
+            const base = "http://127.0.0.1:8081";
+            const configResponse = await fetch(base + "/api/config");
+            if (!configResponse.ok) {
+              throw new Error("Glint proxy /api/config returned HTTP " + configResponse.status);
+            }
+            const config = await configResponse.json();
+            if (typeof config.searchToken !== "string" || !config.searchToken) {
+              throw new Error("MiniSearch /api/config did not return its search token");
+            }
+
+            const token = await argon2id({
+              password: config.searchToken,
+              salt: randomBytes(16),
+              parallelism: 1,
+              iterations: 16,
+              memorySize: 512,
+              hashLength: 32,
+              outputType: "encoded",
+            });
+
+            async function search(type, query) {
+              const url = new URL("/search/" + type, base);
+              url.searchParams.set("q", query);
+              url.searchParams.set("limit", "8");
+              url.searchParams.set("token", token);
+              const response = await fetch(url, {
+                signal: AbortSignal.timeout(35000),
+              });
+              const body = await response.text();
+              if (!response.ok) {
+                throw new Error(type + " search returned HTTP " + response.status + ": " + body.slice(0, 1500));
+              }
+              const rows = JSON.parse(body);
+              if (!Array.isArray(rows) || rows.length === 0) {
+                throw new Error(type + " search returned an empty result array");
+              }
+              console.log(type + " search through Glint proxy: " + rows.length + " usable result(s)");
+              return rows;
+            }
+
+            const textRows = await search("text", "Python programming language");
+            if (!textRows.some(row => Array.isArray(row) && row.length >= 3 && row[0] && row[1] && row[2])) {
+              throw new Error("Text search returned no complete [title, snippet, URL] rows");
+            }
+
+            const imageRows = await search("images", "cats");
+            if (!imageRows.some(row => Array.isArray(row) && row.length >= 4 && row[0] && row[1] && /^https?:\/\//i.test(row[2]))) {
+              throw new Error("Image search returned no complete [title, URL, thumbnail, source] rows");
+            }
+
+            let thumbnailWorked = false;
+            const thumbnailFailures = [];
+            for (const row of imageRows.slice(0, 5)) {
+              const url = new URL("/thumbnail", base);
+              url.searchParams.set("u", row[2]);
+              url.searchParams.set("token", token);
+              try {
+                const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
+                const contentType = response.headers.get("content-type") || "";
+                const bytes = await response.arrayBuffer();
+                if (response.ok && contentType.startsWith("image/") && bytes.byteLength > 0) {
+                  console.log("Image thumbnail proxy: HTTP " + response.status + ", " + contentType + ", " + bytes.byteLength + " bytes");
+                  thumbnailWorked = true;
+                  break;
+                }
+                thumbnailFailures.push("HTTP " + response.status + " " + contentType);
+              } catch (error) {
+                thumbnailFailures.push(error instanceof Error ? error.message : String(error));
+              }
+            }
+            if (!thumbnailWorked) {
+              throw new Error("No image thumbnail could be fetched through Glint: " + thumbnailFailures.join("; "));
+            }
+
+            console.log("END-TO-END SEARCH PASSED: text, images, token verification, same-origin proxy, and image thumbnail.");
+            NODE
+          )
+
+          echo "---- SearXNG log ----"
+          tail -n 80 "$RUNNER_TEMP/searxng-e2e.log" || true
+          echo "---- MiniSearch log ----"
+          tail -n 100 "$RUNNER_TEMP/minisearch-e2e.log" || true
+          echo "---- Glint log ----"
+          tail -n 100 "$RUNNER_TEMP/glint-e2e.log" || true
+
