@@ -412,27 +412,41 @@ jobs:
               }
             });
 
-            const url = "http://127.0.0.1:8081/minisearch/?q=" +
-              encodeURIComponent("Python programming language");
-            await page.goto(url, { waitUntil: "domcontentloaded" });
+            await page.goto("http://127.0.0.1:8081/", { waitUntil: "domcontentloaded" });
+            await page.waitForFunction(() =>
+              typeof window.showMiniSearchPage === "function" &&
+              document.getElementById("minisearch-frames-container")
+            );
 
+            // Exercise Glint's actual internal-search iframe, not a standalone
+            // MiniSearch page. This is the same frame path used by a Glint tab.
+            await page.evaluate(() => {
+              window.showMiniSearchPage(
+                "browser-test",
+                "glint://search?q=" + encodeURIComponent("Python programming language")
+              );
+            });
+
+            const mini = page.frameLocator("#minisearch-frame-browser-test");
+            await mini.locator("body").waitFor({ state: "visible" });
             await page.waitForFunction(() => {
-              const body = document.body?.innerText || "";
+              const frame = document.querySelector("#minisearch-frame-browser-test");
+              const body = frame?.contentDocument?.body?.innerText || "";
               const textSettled =
-                document.querySelectorAll('[data-testid="search-result-link"]').length > 0 ||
+                frame?.contentDocument?.querySelectorAll('[data-testid="search-result-link"]').length > 0 ||
                 body.includes("Text search unavailable") ||
                 body.includes("No results found");
               const imagesSettled =
-                document.querySelectorAll('button[aria-label^="Open image preview:"]').length > 0 ||
+                frame?.contentDocument?.querySelectorAll('button[aria-label^="Open image preview:"]').length > 0 ||
                 body.includes("Failed to search for images") ||
                 body.includes("No image results found");
               return textSettled && imagesSettled;
             }, { timeout: 65000 });
 
-            const textCount = await page.locator('[data-testid="search-result-link"]').count();
-            const imageCount = await page.locator('button[aria-label^="Open image preview:"]').count();
-            const textFailure = await page.getByRole("alert", { name: "Text search unavailable" }).count();
-            const imageFailure = await page.getByRole("alert", { name: "Failed to search for images" }).count();
+            const textCount = await mini.locator('[data-testid="search-result-link"]').count();
+            const imageCount = await mini.locator('button[aria-label^="Open image preview:"]').count();
+            const textFailure = await mini.getByRole("alert", { name: "Text search unavailable" }).count();
+            const imageFailure = await mini.getByRole("alert", { name: "Failed to search for images" }).count();
             const configOk = apiResponses.some(item => item.path === "/api/config" && item.status === 200);
             const textApiOk = apiResponses.some(item => item.path === "/search/text" && item.status === 200);
             const imageApiOk = apiResponses.some(item => item.path === "/search/images" && item.status === 200);
