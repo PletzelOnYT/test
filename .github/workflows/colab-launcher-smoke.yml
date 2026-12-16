@@ -397,6 +397,18 @@ jobs:
               configOk, textApiOk, imageApiOk, apiResponses, failures
             }, null, 2));
 
+            const statusResponse = await fetch("http://127.0.0.1:8081/status");
+            if (statusResponse.ok) {
+              const status = await statusResponse.json();
+              console.log("MiniSearch runtime diagnostics:", JSON.stringify({
+                webSearchServiceStatus: status.webSearchServiceStatus,
+                authorization: status.authorization,
+                searches: status.searches,
+              }, null, 2));
+            } else {
+              console.log("MiniSearch /status returned HTTP", statusResponse.status);
+            }
+
             if (!configOk || !textApiOk || !imageApiOk || textCount === 0 || imageCount === 0) {
               throw new Error("Browser-level MiniSearch search failed. See the captured API responses and browser errors above.");
             }
