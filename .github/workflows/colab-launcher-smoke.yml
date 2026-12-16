@@ -30,6 +30,28 @@ jobs:
           ref: main
           path: glint
 
+      - name: Validate fast Glint first-load path
+        run: |
+          set -euo pipefail
+          node --check glint/public/sw.js
+          node --check glint/public/js/main.js
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+          const sw = readFileSync("glint/public/sw.js", "utf8");
+          const main = readFileSync("glint/public/js/main.js", "utf8");
+          const html = readFileSync("glint/public/index.html", "utf8");
+          assert.match(sw, /CACHE_VERSION = 'glint-v30'/);
+          assert.doesNotMatch(sw, /cache\.addAll\(STATIC_ASSETS\)/);
+          assert.match(sw, /event\.waitUntil\(self\.skipWaiting\(\)\)/);
+          assert.match(sw, /mjs\|wasm/);
+          assert.match(sw, /event\.waitUntil\(self\.clients\.claim\(\)\)/);
+          assert.doesNotMatch(main, /await registration\.update\(\)/);
+          assert.match(main, /await navigator\.serviceWorker\.ready/);
+          assert.match(html, /rel="preload"[^>]+as="style" onload=/);
+          console.log("Fast Glint first-load checks passed.");
+          JS
+
       - name: Set up the Colab Python version
         uses: actions/setup-python@v5
         with:
