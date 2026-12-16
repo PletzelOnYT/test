@@ -97,7 +97,9 @@ jobs:
           assert "npm@12.0.2" not in source, "The failing npm 12 bootstrap must not return"
           assert "docker compose" not in source.lower()
           assert "proxyPort(8081)" in source
-          print("Notebook JSON, Python syntax, Node pin, pnpm pin, and no-Docker checks passed.")
+          assert source.index('searx_python_env["SEARXNG_SETTINGS_PATH"]') < source.index("import searx.webapp"), "SearXNG settings must be configured before importing webapp"
+          assert 'label="Checking the pinned SearXNG runtime",\n    capture=True' in source, "SearXNG import check must expose failure output"
+          print("Notebook JSON, Python syntax, runtime pins, no-Docker setup, and SearXNG settings order passed.")
           PY
 
       - name: Test the exact bundled-npm to pnpm installation
